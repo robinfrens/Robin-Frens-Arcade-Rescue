@@ -4,7 +4,7 @@ import pelvis from './rom4-pelvis.json'
 
 type GroundClip = 'Idle' | 'Walk' | 'LiftOff'
 type FlightPoint = Point & { y:number }
-type StaffGesture = { age:number; moving:boolean; start:number }
+type StaffGesture = { age:number; moving:boolean; start:number; source:Point }
 export type Rom4State = {
   hits:number; summonAt:number; shieldAt?:number; liftAt?:number; collapseAt?:number
   approach?:{from:Point;at:number;duration:number;brake:number;length:number;heading:number}

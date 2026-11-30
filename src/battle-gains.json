@@ -1,0 +1,10 @@
+{
+  "bow-release": 1.5,
+  "arrow-hit": 2,
+  "staff-shot": 1.5,
+  "staff-hit": 1.75,
+  "hammer-hit": 1.9,
+  "wave-contact": 1.5,
+  "frame-warning": 1.5,
+  "frame-impact": 2
+}

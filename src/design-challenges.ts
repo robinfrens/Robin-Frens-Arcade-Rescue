@@ -1,5 +1,5 @@
 import { closeStrikeActive, contactAt, interruptBossAttack, recordBossDamage, recordBossImpact, sound as cue, waveContact, type Battle, type Controls, type Point } from './battle'
-import { shipPosition, shipSummonDuration, shipSummonSpeed } from './ship'
+import { shipPosition, shipSummonDuration, shipSummonSounds, shipSummonSpeed } from './ship'
 import { bossSegments, bowBarrier, bowShelter, bowShelterSupport, campaignRoundIds, playfieldOf } from './arena'
 import { wallFronts } from './wall-fronts.mjs'
 import bowRelease from './bow-release.json'
@@ -9,7 +9,7 @@ import { recordMembraneCrossing, stopAtMembrane } from './rom2-membrane'
 import { aimDashPlacements, eyeBoltPose, eyeFlash, eyeGlowOffset, lensSurface } from './rom2-laser.mjs'
 import {rom1Duel,rom1GroupTargets,rom1TotalTargets} from './rom1-duel'
 import {rom4HitsPerShield,shipArrowDamage,shipDropInterval,staffHitsPerRound} from './combat-balance'
-import { floorContactAt,gatherAt,runeRevealDuration,secondRuneContact,stanceTime } from './rom4-timing.mjs'
+import { firstRuneContact,floorContactAt,gatherAt,runeRevealDuration,secondRuneContact,stanceTime } from './rom4-timing.mjs'
 import { landingContact,landingSettled,returnSpeed,shieldAirPose,shieldCenterY,shieldCollapseAge,shieldIsUp,
   shieldRadius,shieldRuneImpactAt,shieldRunesOpen,shieldTravel,shieldVolume,type Rom4State } from './rom4-state'
 
@@ -301,13 +301,13 @@ function finish(b: Battle,r: ChallengeRun,ok: boolean,message: string) {
   r.outcome = message
   r.resultTime = 2
   b.attack = 'recover'
-  cue(b,ok ? 'win' : 'miss')
+  if(b.hearts)cue(b,ok ? 'win' : 'miss')
 }
-function hurt(b: Battle,r: ChallengeRun) {
+function hurt(b: Battle,r: ChallengeRun,contact:'hurt'|'close-hit'='hurt') {
   if (b.hitFlash > 0 || r.outcome) return
   b.hitFlash = 1.6
   b.hearts--
-  cue(b,'hurt')
+  cue(b,b.hearts?contact:'defeat')
   if (!b.hearts) finish(b,r,false,'Ash is out of hearts.')
 }
 function bossMove(b: Battle,target: Point,speed: number,dt: number) {
@@ -648,7 +648,7 @@ function duelArrows(b: Battle,r: ChallengeRun,duel: BowDuel,input: Controls,dt: 
       duel.arrows.push(aimedFlight(duel,b.player,heading,r.view,duel.target?.center ?? {...b.boss,y:1.6},staff))
       r.cooldown = staff ? .45 : .28
     }
-    cue(b,staff ? 'recall' : 'jump')
+    cue(b,staff ? 'staff-shot' : 'bow-release')
   }
   duel.arrows = duel.arrows.filter(arrow => {
     const v=arrow.velocity
@@ -683,6 +683,7 @@ function duelArrows(b: Battle,r: ChallengeRun,duel: BowDuel,input: Controls,dt: 
       }
       if(pose&&(fitted||staffFitted&&!deflected&&b.damageNotice!==previousDamage&&(b.damageNotice?.amount??0)>0)) {
         recordBossImpact(b,fitted?'arrow':'staff',pose,arrowContact(tip,tipNext,heading,target),heading,owner)
+        cue(b,fitted?(target===head?'arrow-head':'arrow-body'):'staff-hit')
       }
       return false
     }
@@ -695,6 +696,7 @@ function duelArrows(b: Battle,r: ChallengeRun,duel: BowDuel,input: Controls,dt: 
         const surface=flightHits(tip,tipNext,head)?head:flightHits(tip,tipNext,body)?body:undefined
         if(!surface)continue
         recordBossImpact(b,'arrow',actor,arrowContact(tip,tipNext,heading,surface),heading,owner)
+        cue(b,surface===head?'arrow-head':'arrow-body')
         return false
       }
     }
@@ -852,7 +854,7 @@ function updateEyeVolley(b: Battle,r: ChallengeRun,round: BowRound,dt: number) {
       eyes.volley = {locksAt:startsAt+.36/rate,firesAt:startsAt+chargeTime,chargeTime,
         spread:!group&&r.hits>=(campaignLaser?1:2)&&duel.volley%2===0,
         turns:group ? eyeVolleyTurns(r,shooters) : undefined}
-      cue(b,'wind')
+      cue(b,'eyes-charge')
     }
   }
 
@@ -884,7 +886,7 @@ function updateEyeVolley(b: Battle,r: ChallengeRun,round: BowRound,dt: number) {
           return {owner,from,range,direction:{x:side.x*horizontal,y:toward.y,z:side.z*horizontal}}
         })
       })
-      cue(b,'catch')
+      cue(b,'eyes-lock')
     }
   }
   if (!volley) {
@@ -931,7 +933,7 @@ function updateEyeVolley(b: Battle,r: ChallengeRun,round: BowRound,dt: number) {
       duel.volley++
       duel.volleyAt = r.time+recovery
     }
-    cue(b,'wave')
+    cue(b,'eyes-shot')
   }
 }
 
@@ -1058,6 +1060,8 @@ function wallEyes(b:Battle,r:ChallengeRun,attack:NonNullable<ReturnType<typeof w
   }
   const {x,z,height}=b.player, aim={x,z,y:height+.60}
   const turnTime=.22/rom1Duel.laserRate
+  if(attack.age-dt<attack.aimAt)cue(b,'eyes-charge')
+  if(attack.age>=attack.aimAt+turnTime&&attack.age-dt<attack.aimAt+turnTime)cue(b,'eyes-lock')
   const turn=wallSmooth(attack.age,attack.aimAt,attack.aimAt+turnTime)
   const rays=shooters.map(({actor,owner})=>{
     actor.yaw=Math.PI+turn*Math.atan2(Math.sin(yaw(actor,aim)-Math.PI),Math.cos(yaw(actor,aim)-Math.PI))
@@ -1087,7 +1091,7 @@ function wallEyes(b:Battle,r:ChallengeRun,attack:NonNullable<ReturnType<typeof w
     duel.bolts.push(bolt)
     showEyeBolt(r,bolt)
   }
-  cue(b,'wave')
+  cue(b,'eyes-shot')
 }
 
 function drawWallAttack(b: Battle,r: ChallengeRun,dt: number) {
@@ -1096,8 +1100,10 @@ function drawWallAttack(b: Battle,r: ChallengeRun,dt: number) {
   const {age,contactAt,wall,near,halfX,releases}=attack
   if(age+1e-8>=contactAt&&!round.blastCenters) {
     round.blastCenters=attack.centers
-    cue(b,'wave')
+    // All three hammers hit on this tick, so their shared global sound plays once.
+    cue(b,'wave-contact')
   }
+  if(age>=attack.crackedAt&&age-dt<attack.crackedAt)cue(b,'glass-crack')
   const contacts=age<releases[0]?(round.blastCenters??[]).map(center=>({...center,at:contactAt})):[]
   wallFronts({time:age,contacts,releases,warningAt:Infinity,wallZ:wall,edgeZ:near,minX:-halfX,maxX:halfX,
     incomingSpeed:wallWave.incomingSpeed,frontSpeed:wallWave.speed},(id,pose)=>{
@@ -1114,6 +1120,7 @@ function drawWallAttack(b: Battle,r: ChallengeRun,dt: number) {
   for(const release of releases) {
     const t=age-release
     if(t<0)continue
+    if(age-dt<release)cue(b,'wave-front')
     const front=wall-t*wallWave.speed
     if(front<near-.08)continue
     const p=b.player
@@ -1222,7 +1229,7 @@ function startCopies(b: Battle,r: ChallengeRun,round: BowRound) {
     round.groupVolleyAt = r.campaign ? Infinity : round.blastAt-1.16
   }
   beat(r,'stations')
-  cue(b,'wind')
+  if(!r.campaign)cue(b,'clone-appear')
 }
 
 function liveCopies(round: BowRound,keepCompleted=false) {
@@ -1295,7 +1302,6 @@ function fightCopies(b: Battle,r: ChallengeRun,round: BowRound,input: Controls,d
     if(r.campaign)roundHealth(b,round,100*(rom1GroupTargets-r.hits)/rom1TotalTargets)
     const completed=r.campaign?r.hits===rom1GroupTargets:round.mainHits===5&&(!round.eyes||!liveCopies(round).length)
     if(completed)finish(b,r,true,'The clones vanished. The boss is down!')
-    else cue(b,'break')
   })
   if (!round.eyes && !r.outcome) groupVolley(b,r,round,duel,dt)
   const target = duel.target
@@ -1330,7 +1336,10 @@ function bowRound(b: Battle,r: ChallengeRun,input: Controls,dt: number) {
   if(r.beat==='clone-cast') {
     const elapsed=r.elapsed*rom1Duel.cloneCastRate
     r.message='The boss is summoning clones. Jump onto the platform.'
-    if(elapsed>=rom1Duel.clonesAppearInClip&&!round.copies.length)placeCopies(r,round)
+    if(elapsed>=rom1Duel.clonesAppearInClip&&!round.copies.length) {
+      placeCopies(r,round)
+      cue(b,'clone-appear')
+    }
     showCopies(b,r,round,dt)
     if(elapsed>=rom1Duel.cloneCastEndInClip)startCopies(b,r,round)
     drawVolleyPlatform(b,r)
@@ -1346,7 +1355,6 @@ function bowRound(b: Battle,r: ChallengeRun,input: Controls,dt: number) {
     const solo=r.campaign?rom1Duel.soloTargets:5
     bowDuel(b,r,input,dt,() => {
       roundHealth(b,round,r.campaign?100*(rom1TotalTargets-r.hits)/rom1TotalTargets:100-r.hits*10)
-      cue(b,'break')
       if (r.hits===solo) {
         if(r.campaign) {
           r.duel!.bolts=[]
@@ -1354,6 +1362,7 @@ function bowRound(b: Battle,r: ChallengeRun,input: Controls,dt: number) {
           r.bowShot=undefined
           if(round.eyes)round.eyes.volley=undefined
           beat(r,'clone-cast')
+          cue(b,'clone-cast')
           drawVolleyPlatform(b,r)
         } else startCopies(b,r,round)
       }
@@ -1479,7 +1488,7 @@ function groundBursts(b: Battle,r: ChallengeRun,pressure: BurstPressure,dt: numb
     const origin = pictureHalfExtent === undefined ? b.boss : shipPosition(b.boss,shipAge)
     pressure.bursts.push({from:point(origin),at:target,landsAt:r.time+burstFlight,serial:++pressure.serial})
     pressure.nextBurst = r.time+interval
-    cue(b,'wind')
+    cue(b,pictureHalfExtent===undefined?'wind':'frame-warning')
   }
   pressure.bursts = pressure.bursts.filter(burst => {
     const remaining = burst.landsAt-r.time
@@ -1496,7 +1505,7 @@ function groundBursts(b: Battle,r: ChallengeRun,pressure: BurstPressure,dt: numb
         pad(r,name+'-impact',burst.at,'amber',2*half,2*half,undefined,.061)
       }
       if (remaining > -dt) {
-        cue(b,'slam')
+        cue(b,pictureHalfExtent===undefined?'slam':'frame-impact')
         const onTarget = pictureHalfExtent === undefined ? within(b.player,burst.at,half)
           : Math.max(Math.abs(b.player.x-burst.at.x),Math.abs(b.player.z-burst.at.z)) <= half
         if (onTarget && (pictureHalfExtent !== undefined || b.player.height < .35)) hurt(b,r)
@@ -1564,7 +1573,7 @@ function startRuneRitual(b: Battle,r: ChallengeRun,cycle: RuneCycle) {
   cycle.hitAt = undefined
   cycle.replyUntil = 0
   beat(r,'center')
-  cue(b,'mark')
+  if (!r.rom4) cue(b,'rune-ready')
 }
 type RuneLight = 'idle'|'waiting'|'blocked'|'ready'|'marked'|'discharge'
 function drawRuneSites(r: ChallengeRun, light: (i:number)=>RuneLight, echo?: Point) {
@@ -1651,9 +1660,11 @@ function finishRom4Floor(b:Battle,r:ChallengeRun,cycle:RuneCycle,shield:Rom4Stat
   if(cycle.hitAt!==undefined){
     shield.shatter={at:r.time,center:shieldVolume(b,r)}
     restoreRunes(b,r,cycle)
-    cue(b,'break')
+    cue(b,'shield-disperse')
+    cue(b,'boss-fall')
   } else {
     shield.healAt=r.time
+    cue(b,'shield-heal')
     shield.hits=0
     restoreRunes(b,r,cycle)
   }
@@ -1674,31 +1685,39 @@ function rom4Ritual(b:Battle,r:ChallengeRun,input:Controls,dt:number,cycle:RuneC
         beat(r,'windup')
       }
     }
-    if(path&&r.beat==='windup'&&shield.liftAt===undefined&&r.time>=path.at+path.duration+stanceTime)
+    if(path&&r.beat==='windup'&&shield.liftAt===undefined&&r.time>=path.at+path.duration+stanceTime) {
       shield.liftAt=path.at+path.duration+stanceTime
+    }
     if(!cycle.progress&&input.runeMark&&runeRitualAction(r,at)==='mark'){
       cycle.anchor=at
       cycle.markAt=point(b.player)
       cycle.progress=1
-      cue(b,'mark')
+      cue(b,'rune-marked')
     }
     const destination=at>=0&&at!==cycle.anchor&&cycle.pair?.includes(at)
     r.message=!cycle.progress?'F · Set teleport on one of the two runes.':destination?
       'Stay here. Press E to activate the rune after the floor falls.':'Teleport set. Run to the other rune.'
-    if((shieldCollapseAge(r)??-1)>=floorContactAt-1e-9){
+    const collapseAge=shieldCollapseAge(r)??-1
+    if(collapseAge>=gatherAt&&collapseAge-dt<gatherAt)cue(b,'shield-gather')
+    if(collapseAge>=floorContactAt-1e-9){
       shield.collapseAt=r.time
       b.boss.height=.816
       b.attack='recover'
       beat(r,'void')
-      cue(b,'wave')
+      cue(b,'deck-collapse')
     }
     return
   }
   if(r.beat==='void'){
     drawFallingDeck(b,r)
+    if(cycle.firstPulseAt!==undefined){
+      const impact = cycle.firstPulseAt+firstRuneContact
+      if(r.time+1e-9>=impact && r.time+1e-9-dt<impact)cue(b,'rune-strike')
+    }
     if(cycle.hitAt!==undefined){
       if(r.time+1e-9>=shieldRuneImpactAt(r)!&&!cycle.secondLanded){
         cycle.secondLanded=true
+        cue(b,'rune-strike')
       }
       r.message=cycle.secondLanded?'Spell hit! '+r.hits+'/2.':'Rune link activated.'
       const pose=shieldAirPose(r)
@@ -1716,18 +1735,17 @@ function rom4Ritual(b:Battle,r:ChallengeRun,input:Controls,dt:number,cycle:RuneC
       Object.assign(b.player,cycle.markAt!,{height:0})
       b.jumpVelocity=0
       cycle.progress=3
-      cue(b,'recall')
+      cue(b,'teleport')
     } else if((input.use||input.runeActivate)&&(action==='cast'||action==='complete')){
-      shield.runeGesture={age:0,moving:b.moving,start:r.time}
+      shield.runeGesture={age:0,moving:b.moving,start:r.time,source:runeSpots[at]}
+      cue(b,'rune-activate')
       if(action==='cast'){
         cycle.firstPulseAt=r.time
         cycle.progress=2
-        cue(b,'break')
       } else {
         cycle.hitAt=r.time
         shield.hits=0
         r.hits++
-        cue(b,'break')
       }
     }
     if(cycle.hitAt!==undefined)r.message='Rune link activated.'
@@ -1766,6 +1784,7 @@ function stepRom4(b:Battle,r:ChallengeRun,input:Controls,dt:number,opponent:Move
   const shield=r.rom4!,cycle=r.runeCycle!,duel=r.duel!
   if(shield.runeGesture&&(shield.runeGesture.age+=dt)>=.48)shield.runeGesture=undefined
   const shipAge=r.time-shield.summonAt
+  shipSounds(b,shipAge,dt)
   const summoning=shipAge<shipSummonDuration
   if(r.beat==='start'){
     const gap=distance(b.boss,b.player)
@@ -1791,11 +1810,10 @@ function stepRom4(b:Battle,r:ChallengeRun,input:Controls,dt:number,opponent:Move
   const center=shieldVolume(b,r),body=rangedBody(b.boss)
   duel.target=shieldIsUp(r)?{...body,center,radius:shieldRadius}:{...body,center:{...center,y:center.y-shieldCenterY+body.center.y}}
   duelArrows(b,r,duel,r.hits<2?input:{...input,dagger:false},dt,()=>{
-    if(shieldIsUp(r)){cue(b,'break');return}
+    if(shieldIsUp(r)){cue(b,'staff-hit');return}
     if(r.beat!=='start'||summoning)return
     shield.hits++
     recordBossDamage(b,body.center,1)
-    cue(b,'break')
     if(shield.hits===rom4HitsPerShield)startRom4Shield(b,r,cycle,shield)
   },{staff:true})
   drawRunes(r,cycle)
@@ -1958,11 +1976,11 @@ function staffPractice(b: Battle,r: ChallengeRun,staff: StaffPractice,input: Con
     staff.lastReturn = {from:point(b.player),time:r.time,rune:anchor}
     Object.assign(b.player,staff.markAt ?? runeSpots[anchor],{height:0})
     b.jumpVelocity = 0
-    cue(b,'recall')
+    cue(b,'teleport')
   } else if (action==='mark') {
     staff.anchor = rune
     staff.markAt = point(b.player)
-    cue(b,'mark')
+    cue(b,'rune-marked')
   }
   const ready = !blocked && staff.lastReturn?.rune === rune
   if (!staff.volley && ready && (returning || at===rune)) {
@@ -1970,6 +1988,7 @@ function staffPractice(b: Battle,r: ChallengeRun,staff: StaffPractice,input: Con
     staff.anchor = undefined
     staff.markAt = undefined
     staff.volley = {hit:false}
+    cue(b,'staff-charge')
   }
   if (staff.lastReturn) {
     const fade = 1-(r.time-staff.lastReturn.time)/.32
@@ -1995,7 +2014,7 @@ function staffPursuit(b: Battle,r: ChallengeRun,staff: StaffPractice,dt: number)
   const gap = distance(boss,player)
   const punish=staff.punish
   if(punish) {
-    if(!punish.hit&&r.time>=punish.at) { punish.hit=true; hurt(b,r) }
+    if(!punish.hit&&r.time>=punish.at) { punish.hit=true; hurt(b,r,'close-hit') }
     if(r.time<punish.end)return false
     staff.punish=undefined
     if(b.attack==='swing')b.attack='recover'
@@ -2055,6 +2074,8 @@ function rangedRound(b: Battle,r: ChallengeRun,input: Controls,dt: number,oppone
   const canFire = staff ? staffPractice(b,r,staff,input) : true
   const chaseResumed = staff ? staffPursuit(b,r,staff,dt) : false
   const summonAge=r.time-(field.summonAt??Infinity)
+  if(!staff)shipSounds(b,summonAge,dt)
+  if(staff && input.dagger && staff.charges===0 && !r.staffShot)cue(b,'staff-empty')
   const casting=!staff && summonAge>=0 && summonAge<shipSummonDuration
   const firstWaveDue=field.firstShipWave===false && summonAge>=shipSummonDuration
   const activeBossAttack = () => b.attack==='waveWarning' || b.attack==='wave' || closeStrikeActive(b)
@@ -2102,7 +2123,6 @@ function rangedRound(b: Battle,r: ChallengeRun,input: Controls,dt: number,oppone
       field.nextBurst=r.time+shipSummonDuration
     }
     b.health = 5-field.damage/100
-    cue(b,'break')
   },{staff:Boolean(staff),head})
   if (staff && fired) staff.charges--
   if (staff && field.damage < 100) {
@@ -2117,7 +2137,7 @@ function rangedRound(b: Battle,r: ChallengeRun,input: Controls,dt: number,oppone
       }
       staff.volley = undefined
       staff.lastReturn = undefined
-      cue(b,'mark')
+      cue(b,'rune-ready')
     }
     drawRuneSites(r,i=>{
       if(i!==staff.rune || staff.volley)return 'idle'
@@ -2145,6 +2165,12 @@ function rangedRound(b: Battle,r: ChallengeRun,input: Controls,dt: number,oppone
     field.bursts = []
     r.stage = r.stage.filter(piece => !piece.id.startsWith('trial-pursuit-'))
     startRangedLure(b,r)
+  }
+}
+function shipSounds(b: Battle, age: number, dt: number) {
+  for (const [frame,cueName] of shipSummonSounds) {
+    const at = (frame-1)/(30*shipSummonSpeed)
+    if (age>=at && age-dt<at) cue(b,cueName)
   }
 }
 

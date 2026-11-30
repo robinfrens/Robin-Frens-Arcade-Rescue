@@ -4,6 +4,8 @@ import type { Point } from './battle'
 
 export const shipSummonSpeed = 1.5
 export const shipSummonDuration = follow.duration/shipSummonSpeed
+// ShipSummon source frames at 30 fps: pinch the card, let go, begin unfolding.
+export const shipSummonSounds = [[42,'ship-card'],[55,'ship-play'],[67,'ship-open']] as const
 export const shipEndDuration = .8
 export function shipAtEnd(boss: Point & {yaw:number}, age:number) {
   if (age>=shipSummonDuration) return shipPosition(boss,age-shipSummonDuration)

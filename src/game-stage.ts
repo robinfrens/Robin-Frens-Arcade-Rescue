@@ -1,6 +1,6 @@
 import {exitCeiling,rescuedSeats,victoryCameraReach,victoryFloor,victoryFriendCheer,victoryWalk} from "./rom5/victory"
 import { ashStart, playfieldOf, starterShelf } from './arena'
-import { capsuleHammerRelease, OUTLET, SLOT, type Battle, type Point } from './battle'
+import { capsuleHammerRelease, kittenRunToOutlet, OUTLET, SLOT, type Battle, type Point } from './battle'
 import { placeCombatSignals } from './effects'
 import { carryPose, carriedRomPose, type CarryClip } from './carry-motion'
 export const capsulePixelDuration=1.06
@@ -130,8 +130,8 @@ export function stage(b: Battle, includeWaveModels = true): Placement[] {
       })
       return
     }
-    const approach = unit(cap.escapeTime / 3.5)
-    const arrive = ease((cap.escapeTime - 3.5) / 2.4)
+    const approach = unit(cap.escapeTime / kittenRunToOutlet)
+    const arrive = ease((cap.escapeTime - kittenRunToOutlet) / 2.4)
     const seat = { x: seats[i], z: field.farZ+1.57 }
     const rampLength = seat.z - OUTLET.z
     const distance = arrive * (rampLength + Math.abs(seat.x - OUTLET.x))

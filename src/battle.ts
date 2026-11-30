@@ -1,6 +1,6 @@
 import {bossHoverClearance,centerCheckpoint,clawContact,clawCollarPoint,clawCollarWork,clawDescentTime,clawFinishYaw,clawStrikeStance,chainBlocked,chainDeck,chainEvents,chainHint,chainRecovery,chainRide,cutChain,liftContact,resetChains,setupChains} from "./rom5/chains"
 import {finalRideRow,flashRow,launchLifetime,launchPadPose,launchRow,returnFuse,returnLiftRow,returnTrap} from "./rom5/return-route"
-import {boardingFerryPose, boardingSpikesHit, classicFerryRow, cutContact, ferryCheckpoint, ferryExitRow, ferryRow, gateCutTarget, gateInReach, gateProgress, gateRow, pressExitDelay, pressHits, pressRow, rearmReturnTrap, resetParkourGates, sinkRow, type ParkourProgress} from "./rom5/route"
+import {boardingFerryPose, boardingSpikesHit, classicFerryRow, cutContact, ferryCheckpoint, ferryExitRow, ferryRow, gateCutTarget, gateInReach, gateProgress, gateRow, pressExitDelay, pressHits, pressPose, pressRow, rearmReturnTrap, resetParkourGates, sinkRow, type ParkourProgress} from "./rom5/route"
 import {advanceVictoryFriends,exitCeiling,fitVictoryExit,victoryFloor,victoryWalk,type VictoryFriend} from "./rom5/victory"
 import { bossSegments } from './arena'
 import { startCampaignRound, challengeOf, clearChallenge, tickChallenge } from './design-challenges'
@@ -29,6 +29,14 @@ export type Phase = 'ready' | 'chase' | 'mark' | 'closing' | 'lift' | 'hammer' |
   'romGuide' | 'weaponDelivery' | 'finalTransit' | 'drop' | 'kneel' | 'finishing' | 'won' | 'lost' | 'trialDone'
 export type Attack = 'pursue' | 'windup' | 'swing' | 'waveWarning' | 'wave' | 'recover'
 export type Cue = '' | 'start' | 'jump' | 'wind' | 'slam' | 'wave' | 'hurt' | 'mark' | 'push' | 'claw' | 'catch' | 'miss' | 'pickup' | 'break' | 'insert' | 'recall' | 'win'
+  | 'paw-hit' | 'weapon-delivery' | 'defeat'
+  | 'capsule-windup' | 'capsule-break' | 'kitten-free' | 'finisher' | 'wave-contact' | 'wave-front' | 'capsule-lure' | 'capsule-reminder' | 'victory'
+  | 'bow-release' | 'arrow-body' | 'arrow-head' | 'staff-shot' | 'staff-hit' | 'staff-charge'
+  | 'clone-cast' | 'clone-appear' | 'eyes-charge' | 'eyes-lock' | 'eyes-shot' | 'frame-warning' | 'frame-impact'
+  | 'rune-ready' | 'rune-marked' | 'rune-activate' | 'rune-strike' | 'teleport' | 'staff-empty'
+  | 'deck-collapse' | 'glass-crack' | 'boss-fall' | 'hammer-drop' | 'hammer-wind' | 'hammer-hit' | 'close-hit'
+  | 'ship-card' | 'ship-play' | 'ship-open' | 'ship-end' | 'shield-gather' | 'shield-heal' | 'shield-disperse'
+  | 'dagger-swing' | 'dagger-cut' | 'chain-cut' | 'platform-shift' | 'platform-dock' | 'plate-blink' | 'press-close' | 'parkour-checkpoint' | 'claw-lower'
 interface Actor extends Point { yaw: number; height: number }
 interface HammerAction {
   kind: 'lift' | 'unlock' | 'finish'
@@ -39,7 +47,7 @@ interface HammerAction {
   time: number
 }
 interface Slide { from: Point; to: Point; elapsed: number }
-export interface Capsule extends Point { home: Point; open: boolean; escapeTime: number; slide?: Slide }
+export interface Capsule extends Point { home: Point; open: boolean; escapeTime: number; clearAt?: number; slide?: Slide }
 interface RoundCheckpoint {
   rom: number
   capsules: Capsule[]
@@ -308,6 +316,8 @@ export interface Battle {
 
 export const SLOT: Readonly<Point> = receiverMouth
 export const OUTLET: Readonly<Point> = {x: 6.74, z: 6.7}
+export const kittenRunToOutlet = 3.5
+const capsuleRadius = .64
 const berths: Point[] = [
   {x: -4.45, z: 1.65}, {x: 4.25, z: 2}, {x: -4.2, z: -2.55},
   {x: 4.4, z: -2.7}, {x: -.25, z: 4.05}
@@ -318,6 +328,7 @@ export const closeStrike = {startRange:1.55,radius:1.28,reach:2.25,release:23/30
 const strikeFrame = closeStrike.release
 const pawReach = 1.72
 const voidHits = 10
+const capsuleReminderEvery = 2
 
 export function createBattle(): Battle {
   const actor = (x: number, z: number, yaw: number): Actor => ({x,z,yaw,height:0})
@@ -386,7 +397,7 @@ export function damage(b: Battle) {
   if (b.hitFlash > 0 || b.hearts === 0) return
   if (!b.shieldPractice) b.hearts--
   b.hitFlash = 1.6
-  sound(b,'hurt')
+  sound(b,b.hearts?'hurt':'defeat')
   if (!b.hearts) {
     b.waves.length = 0
     b.moving = false
@@ -665,11 +676,12 @@ function openCapsule(b: Battle) {
   const c = b.capsules[b.target]
   b.hasHammer = false
   c.open = true
+  c.clearAt = kittenRunToOutlet*Math.min(1,capsuleRadius/distance(c,OUTLET))
   b.rescued++
   // Keep the spinning cartridge on the far side of the capsule for every strike angle.
   b.rom = {x:c.x+.22*Math.sin(b.player.yaw),z:c.z+.22*Math.cos(b.player.yaw)}
   enter(b,'pickupRom')
-  sound(b,'break')
+  sound(b,'capsule-break')
 }
 
 // Hammer transform sampled at the last key of Ash's HammerStrike, relative to Ash.
@@ -741,7 +753,7 @@ function startHammerStrike(b: Battle, target: Point, kind: 'unlock' | 'finish') 
     yaw = Math.atan2(target.x,target.z)
   }
   startHammerAction(b,kind,at(),yaw)
-  sound(b,'wind')
+  if(kind==='finish')sound(b,'wind')
 }
 
 function advanceHammerAction(b: Battle, dt: number) {
@@ -765,6 +777,7 @@ function advanceHammerAction(b: Battle, dt: number) {
     if (b.phase === 'lift') enter(b,'hammer')
     sound(b,'pickup')
   } else {
+    if (action.kind==='unlock' && old < 0 && age >= 0) sound(b,'capsule-windup')
     if (old < .87 && age >= .87) {
       if (action.kind === 'unlock') openCapsule(b)
       else {
@@ -776,11 +789,11 @@ function advanceHammerAction(b: Battle, dt: number) {
           b.rom5HammerPortrait={...b.player}
         }
         enter(b,'finishing',1.7-.87)
-        sound(b,'slam')
+        sound(b,'finisher')
       }
     }
     if (age < 1.7) return
-    if (action.kind === 'finish') { enter(b,'won'); sound(b,'win') }
+    if (action.kind === 'finish') { enter(b,'won'); sound(b,'victory') }
     else releaseCapsuleHammer(b)
   }
   b.hammerAction = undefined
@@ -788,7 +801,10 @@ function advanceHammerAction(b: Battle, dt: number) {
 
 function advanceCapsules(b: Battle, dt: number) {
   for (const c of b.capsules) {
-    if (c.open) c.escapeTime = Math.min(8,c.escapeTime + dt)
+    if (c.open) {
+      if (c.clearAt!==undefined && c.escapeTime < c.clearAt && c.escapeTime+dt >= c.clearAt) sound(b,'kitten-free')
+      c.escapeTime = Math.min(8,c.escapeTime + dt)
+    }
     if (!c.slide) continue
     c.slide.elapsed += dt
     const progress = Math.min(1,c.slide.elapsed/.42)
@@ -866,7 +882,7 @@ export function advancePlayer(b: Battle, input: Controls, dt: number, extraFloor
   const capsulesBelowFloor=(challengeOf(b)?.bowRound?.lowered??0)>.45
   for (const c of b.capsules) {
     if(c.open||capsulesBelowFloor)continue
-    const radius = .64
+    const radius = capsuleRadius
     const gap = distance(c,p)
     if (gap < radius) {
       p.x = c.x + (gap ? (p.x-c.x)/gap : 0)*radius
@@ -911,7 +927,7 @@ export function advancePlayer(b: Battle, input: Controls, dt: number, extraFloor
     if (trial.highestRow >= 0 && (p.height === 0 || hazard)) {
       if (trial.parkour?.chains) trial.parkour.lastHazard=hazard
       b.jumpVelocity=0
-      if (hazard) sound(b,'break')
+      sound(b,'parkour-checkpoint')
       trial.highestRow = chainRecovery(trial) ?? (trial.highestRow>=hammerCheckpoint ? hammerCheckpoint :
         trial.parkour && trial.highestRow>=classicFerryRow-1 ? classicFerryRow-1 : -1)
       const checkpoint = trial.highestRow>=0 ? hammerPlatformPose(trial,trial.highestRow) : undefined
@@ -957,9 +973,11 @@ function advanceHammerTrial(b: Battle, trial: HammerTrial, dt: number, input: Co
   const previousLane = relay ? poweredLane() : undefined
   const previousProgress = trick ? hammerTrickProgress(trial,next) : -1
   const before = trial.riding === undefined ? undefined : hammerPlatformPose(trial,trial.riding)
+  const pressClosing = pressPose(trial)?.closing
   if (trial.step === 'cast' || trial.step === 'fall') trial.castTime += dt
-  if (trick && previousProgress < 0 && hammerTrickProgress(trial,next) >= 0) sound(b,'wind')
-  else if (relay && previousLane === undefined && poweredLane() !== undefined) sound(b,'mark')
+  if (!pressClosing && pressPose(trial)?.closing) sound(b,'press-close')
+  if (trick && previousProgress < 0 && hammerTrickProgress(trial,next) >= 0) sound(b,'platform-shift')
+  else if (relay && previousLane === undefined && poweredLane() !== undefined) sound(b,'platform-dock')
   if (before && trial.riding !== undefined) {
     const after = hammerPlatformPose(trial,trial.riding)
     b.player.x += after.x-before.x
@@ -976,8 +994,8 @@ function advanceHammerTrial(b: Battle, trial: HammerTrial, dt: number, input: Co
     b.player.z=from.z+(to.z-from.z)*ease
   }
   const chainCue=chainEvents(trial,dt)
-  if (chainCue) sound(b,chainCue)
-  if (trial.parkour?.chains && next===flashRow && trial.highestRow===next) sound(b,'mark')
+  if (chainCue) sound(b,chainCue==='break'?'chain-cut':trial.highestRow===centerCheckpoint?'parkour-checkpoint':'platform-dock')
+  if (trial.parkour?.chains && next===flashRow && trial.highestRow===next) sound(b,'plate-blink')
   rearmReturnTrap(trial)
   switch (trial.step) {
     case 'approach': {
@@ -1006,22 +1024,22 @@ function advanceHammerTrial(b: Battle, trial: HammerTrial, dt: number, input: Co
       }
       const gateCut = trial.parkour?.cuts[next]
       if (gateCut!==undefined && trial.castTime-dt<gateCut+cutContact && trial.castTime>=gateCut+cutContact) {
-        sound(b,'break')
+        sound(b,'dagger-cut')
       } else if (next===0 && gateCut!==undefined && gateProgress(trial,0)===1 && !trial.parkour!.starterDocked) {
         trial.parkour!.starterDocked=true
-        sound(b,'mark')
+        sound(b,'platform-dock')
       }
       if (trial.cutAt!==undefined && b.time-trial.cutAt>=.298+(trial.parkour?.clawStrike?clawCollarWork:0)) {
         trial.interrupted = true
         hammerPhase(trial,'fall')
-        sound(b,'break')
+        sound(b,'chain-cut')
       }
       break
     case 'fall':
       if (trial.time >= .67) {
         b.health = 0
         hammerPhase(trial,'result')
-        sound(b,'slam')
+        sound(b,'boss-fall')
       }
       break
     case 'result':
@@ -1078,7 +1096,6 @@ function startSingleWave(b: Battle, gap: number) {
   b.waveReleased = false
   b.singleWaveWarned = b.attack==='waveWarning'
   attack(b,'wave')
-  sound(b,'wind')
 }
 function advanceEnemy(b: Battle, dt: number) {
   const boss = b.boss
@@ -1100,7 +1117,7 @@ function advanceEnemy(b: Battle, dt: number) {
       if (gap <= closeStrike.startRange && !b.waveReleased) {
         b.aim = {x:b.player.x,z:b.player.z}
         attack(b,'windup')
-        sound(b,'wind')
+        sound(b,'hammer-wind')
         break
       }
       const step = Math.min(gap,dt*(lure ? 2.65 : 2.55+.105*b.rescued))
@@ -1117,8 +1134,8 @@ function advanceEnemy(b: Battle, dt: number) {
     case 'windup':
       if (b.attackTime >= strikeFrame) {
         attack(b,'swing')
-        sound(b,'slam')
         const hit = distance(b.player,b.aim) < closeStrike.radius && distance(b.player,boss) < closeStrike.reach
+        sound(b,'hammer-hit')
         if (hit) damage(b)
         b.counter = !hit && b.phase === 'chase'
       }
@@ -1151,7 +1168,7 @@ function advanceEnemy(b: Battle, dt: number) {
       if (!b.waveReleased && b.attackTime >= waveContact) {
         b.waves.push({...contactAt(b.boss),radius:0,passed:false})
         b.waveReleased = true
-        sound(b,'wave')
+        sound(b,'wave-contact')
       }
       const recovery=returningStep(clipTime), previous=returningStep(clipTime-clipStep)
       const side=recovery.x-previous.x, forward=recovery.z-previous.z
@@ -1328,7 +1345,7 @@ function mark(b: Battle) {
     b.waveReleased = false
     attack(b,'pursue')
     enter(b,'mark')
-    sound(b,'mark')
+    sound(b,'capsule-lure')
     return
   }
 }
@@ -1355,7 +1372,10 @@ function step(b: Battle, dt: number, input: Controls) {
   if(b.bossImpacts.length)b.bossImpacts=b.bossImpacts.filter(impact=>b.time-impact.at<shotSpec.endTime)
   if(b.shipEnd && b.time-b.shipEnd.startedAt>=shipEndDuration)b.shipEnd=undefined
   if (b.returningWeapon&&b.time-b.returningWeapon.startedAt>=.66)b.returningWeapon=undefined
-  if (b.hammerRelease && b.time-b.hammerRelease.startedAt>=capsuleHammerRelease.duration)b.hammerRelease=undefined
+  if (b.hammerRelease && b.time-b.hammerRelease.startedAt>=capsuleHammerRelease.duration) {
+    b.hammerRelease=undefined
+    sound(b,'hammer-drop')
+  }
   b.phaseTime += dt
   b.remaining = Math.max(0,b.remaining-dt)
   if (!run) b.hitFlash = Math.max(0,b.hitFlash-dt)
@@ -1403,6 +1423,7 @@ function step(b: Battle, dt: number, input: Controls) {
         b.rom5ClawTurn={from,angle:Math.atan2(Math.sin(delta),Math.cos(delta))}
       }
       enter(b,'drop',b.rom5HeldFinal ? clawDescentTime : 1.1)
+      if (b.rom5HeldFinal) sound(b,'claw-lower')
     }
     return
   }
@@ -1416,7 +1437,10 @@ function step(b: Battle, dt: number, input: Controls) {
       const summoned=run.rom4?.summonAt??(run.id==='rom-1'?run.ranged?.summonAt:undefined)
       if (summoned!==undefined) {
         const pose=shipAtEnd(b.boss,run.time-summoned)
-        if (pose)b.shipEnd={...pose,startedAt:b.time}
+        if (pose) {
+          b.shipEnd={...pose,startedAt:b.time}
+          sound(b,'ship-end')
+        }
       }
       const model=run.id==='rom-1'||run.id==='bow-eyes'?'bow':run.id==='rom-3'||run.id==='runes'?'staff':undefined
       if(model) {
@@ -1440,7 +1464,7 @@ function step(b: Battle, dt: number, input: Controls) {
     return
   }
   if (b.phase === 'finishing') {
-    if (!b.remaining) { enter(b,'won'); sound(b,'win') }
+    if (!b.remaining) { enter(b,'won'); sound(b,'victory') }
     return
   }
   if (b.phase==='romGuide') {
@@ -1452,6 +1476,8 @@ function step(b: Battle, dt: number, input: Controls) {
     }
     return
   }
+  const revealSoundAt = 63/60
+  if (b.phase==='weaponDelivery' && b.phaseTime>=revealSoundAt && b.phaseTime-dt<revealSoundAt) sound(b,'weapon-delivery')
   const waitingOnShield = b.shield?.step === 'contact'
   advancePlayer(b,waitingOnShield ? {...input,x:0,z:0,jump:false} : input,dt)
   const command = input.use && available(b)
@@ -1470,7 +1496,6 @@ function step(b: Battle, dt: number, input: Controls) {
       if(gap>.01)b.player.yaw=Math.atan2(b.boss.x-b.player.x,b.boss.z-b.player.z)
       if(fighting)b.pawHits++
       recordBossDamage(b,{x:b.boss.x,y:1.64+b.boss.height,z:b.boss.z},fighting?100/voidHits:0)
-      sound(b,'slam')
     }
     b.pawStrikes.push({move,running:b.moving,startedAt:b.time,hit:fighting&&gap<=pawReach,
       roots:[{age:0,root:{...b.player}}]})
@@ -1488,14 +1513,20 @@ function step(b: Battle, dt: number, input: Controls) {
       }
       advanceOpponent(b,dt)
       break
-    case 'mark':
+    case 'mark': {
       advanceEnemy(b,dt)
       if (!b.hearts) break
+      if (!b.pushed) {
+        const time = b.phaseTime+1e-8
+        const reminder = Math.floor(time/capsuleReminderEvery)
+        if(reminder>0 && time-dt<reminder*capsuleReminderEvery) sound(b,'capsule-reminder')
+      }
       if (b.pushed && distance(b.boss,b.trap) < 1.05 && distance(b.player,b.trap) > 1.34) {
         enter(b,'closing',.72)
         sound(b,'claw')
       }
       break
+    }
     case 'closing':
       if (!b.remaining) closeClaw(b)
       else if (closeStrikeActive(b)) advanceEnemy(b,dt)
@@ -1534,7 +1565,7 @@ function step(b: Battle, dt: number, input: Controls) {
       b.boss.height = liftHeight*(1-t*t)
       if (t === 1 && !b.landed) {
         b.landed = true
-        sound(b,'slam')
+        sound(b,'boss-fall')
       }
       if (b.remaining > 0) break
       b.target = -1
@@ -1606,7 +1637,10 @@ export let updateBattle = function (b: Battle, dt: number, input: Controls): voi
         const peak=pawPeaks[strike.move]
         if(age>strike.roots[strike.roots.length-1].age&&age<peak+.09)
           strike.roots.push({age,root:{...b.player}})
-        if(strike.hit&&age>=peak&&!strike.contactBoss)strike.contactBoss={...b.boss}
+        if(strike.hit&&age>=peak&&!strike.contactBoss){
+          strike.contactBoss={...b.boss}
+          sound(b,'paw-hit')
+        }
       }
     }
     syncMembrane(b)
@@ -1620,6 +1654,7 @@ function strikeParkour(b: Battle,trial: HammerTrial) {
   if (b.time-(progress.swingAt ?? -Infinity)<.48) return
   progress.swingAt = b.time
   progress.swingMoving = b.moving
+  sound(b,'dagger-swing')
   if (cutChain(b)) return
   const row = trial.highestRow+1
   if (canStrikeHammer(b) && trial.cutAt===undefined) {

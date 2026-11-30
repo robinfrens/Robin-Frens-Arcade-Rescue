@@ -1,3 +1,6 @@
+import audioClips from './audio-clips.json'
+import battleGains from './battle-gains.json'
+import {footstepFrame} from './sdk-footsteps'
 import {createSdkSingleWaveWarning} from './sdk-single-wave-warning'
 import {createTutorialMonitor} from './tutorial-monitor'
 import {drawRom2BowRelease,rom2BowReleasePose,rom2BowReleaseStates} from './bow-phase'
@@ -51,6 +54,13 @@ import { carryClips } from './carry-motion'
 
 const RAD_TO_DEG = 180 / Math.PI
 const DECK = 4.5
+const EFFECTS_VOLUME = .576
+const FOOTSTEPS_VOLUME = .576
+const ACCENT_VOLUME = EFFECTS_VOLUME * 1.2
+const louderCues = new Set<keyof typeof audioClips>([
+  'bow-release','staff-shot','ship-card','ship-play','ship-open','ship-end','frame-warning','capsule-reminder'
+])
+const fixedMixClips = new Set([...Object.keys(battleGains),'eyes-shot'])
 const at = (x: number, y: number, z: number) => Vector3.create(16 + x, DECK + y, 16 + z)
 const clips: Record<string, string[]> = {
   'boss-combat':['Idle','Walk','StrikeClose','RingTap','LiftOff','Hover','Landing',...sdkEyePitchClips,...sdkRom4PoseClips],
@@ -69,7 +79,8 @@ const clips: Record<string, string[]> = {
 }
 
 type SdkPlacement = Rom5PadPlacement & { rom2BowRelease?: boolean; rom5RopeCut?: boolean; runeFinish?: SdkRuneFinish }
-type Actor = { entity: Entity; pose?: SdkPlacement; visible: boolean; staffHaloElapsed?:number; contactElapsed?:number; fade?: { from: string; time: number } }
+type Actor = { entity: Entity; pose?: SdkPlacement; visible: boolean; staffHaloElapsed?:number; contactElapsed?:number;
+  footstepClock?:number; fade?: { from: string; time: number } }
 
 const capsuleCatModels: Partial<Record<string, string>> = {
   "kitten-0": "kitten-plum-glhf",
@@ -303,7 +314,16 @@ export function main() {
   const unusedOrdinaryCrests: Actor[] = []
   let preparedWallTiles = false
   const speakers = Array.from({length:8},()=>engine.addEntity())
+  const stepIndex = { 'ash-footstep': 0, 'boss-footstep': 0 }
   let speakerIndex = 0
+  function playSound(clip:string, volume=EFFECTS_VOLUME, position?:Vector3) {
+    const speaker = speakers[speakerIndex]
+    if(position) Transform.createOrReplace(speaker,{position})
+    AudioSource.createOrReplace(speaker,{
+      audioClipUrl:'assets/sfx/'+clip+'.mp3', global:!position, playing:true, currentTime:0, volume
+    })
+    speakerIndex=(speakerIndex+1)%speakers.length
+  }
   let dagger=false,use=false,jump=false,restart=false,runeMark=false,debt=0
   const down = (key: InputAction) => inputSystem.isTriggered(key, PointerEventType.PET_DOWN)
   const held = (key: InputAction) => Number(inputSystem.isPressed(key))
@@ -352,10 +372,10 @@ export function main() {
       dagger=use=jump=restart=runeMark=false
       debt -= 1 / 60
       for(const cue of battle.soundEvents.splice(0)){
-        AudioSource.createOrReplace(speakers[speakerIndex], {
-          audioClipUrl: 'assets/sfx/' + cue + '.mp3', global: true, playing: true, currentTime: 0, volume: .48
-        })
-        speakerIndex=(speakerIndex+1)%speakers.length
+        const source = cue==='rune-activate' && challengeOf(battle)?.rom4?.runeGesture?.source
+        const clip = audioClips[cue]
+        const base = louderCues.has(cue)?ACCENT_VOLUME:EFFECTS_VOLUME
+        playSound(clip,fixedMixClips.has(clip)?base:base*1.2,source ? at(source.x,.05,source.z) : undefined)
       }
       castLoad=castLoading(challengeOf(battle),0)
     }
@@ -460,6 +480,19 @@ export function main() {
       if (!actor) {
         actor = next ?? (model === 'forge-crest' ? (id.startsWith('wall-tile-') ? unusedCrests : unusedOrdinaryCrests).pop() : undefined) ?? createActor(model, false, id)
         actors.set(id, actor)
+      }
+      const isAsh = id==='ash'
+      if (isAsh || id==='boss-main' || id==='boss-walking') {
+        const contact = footstepFrame(actor.visible ? actor.pose : undefined,pose,actor.footstepClock??0,frameDt)
+        actor.footstepClock = contact.clock
+        if (contact.side && (isAsh ? battle.jumpVelocity===0 : battle.boss.height<.08) &&
+            GltfContainerLoadingState.getOrNull(actor.entity)?.currentState===LoadingState.FINISHED) {
+          const cue = isAsh ? 'ash-footstep' : 'boss-footstep'
+          const variants = audioClips[cue]
+          const lateral = contact.side*(isAsh?.095:.21)
+          playSound(variants[stepIndex[cue]++%variants.length],FOOTSTEPS_VOLUME,
+            at(pose.x+Math.cos(pose.yaw)*lateral,pose.y,pose.z+Math.sin(pose.yaw)*lateral))
+        }
       }
       drawActor(actor, pose, frameDt)
       if(pose.weaponCue)readyWeapon=pose
