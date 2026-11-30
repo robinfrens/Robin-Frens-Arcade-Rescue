@@ -1,0 +1,41 @@
+{
+  "sampleRate": 60,
+  "emissiveTint": [
+    0.74,
+    1.0,
+    0.89
+  ],
+  "emissiveGain": 0.72,
+  "tubes": {
+    "first": {
+      "frames": 22,
+      "travel": 0.12,
+      "lifetime": 0.36,
+      "texture": "first"
+    },
+    "bridge": {
+      "frames": 30,
+      "travel": 0.18,
+      "lifetime": 0.49,
+      "texture": "bridge"
+    },
+    "core": {
+      "frames": 35,
+      "travel": 0.19,
+      "lifetime": 0.57,
+      "texture": "core"
+    },
+    "braid-a": {
+      "frames": 27,
+      "travel": 0.19,
+      "lifetime": 0.45,
+      "texture": "braid-a"
+    },
+    "braid-b": {
+      "frames": 27,
+      "travel": 0.19,
+      "lifetime": 0.45,
+      "texture": "braid-a"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "web-3000-public",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Robin Frens prize cabinet for Decentraland",
+  "scripts": {
+    "start": "sdk-commands start --bevy-web",
+    "build": "sdk-commands build --skip-install --production"
+  },
+  "devDependencies": {
+    "@dcl/js-runtime": "7.33.0",
+    "@dcl/sdk": "7.33.0",
+    "esbuild": "0.25.12",
+    "three": "0.180.0",
+    "typescript": "5.9.3"
+  }
+}
